@@ -2,6 +2,7 @@ package org.hyland.contentlake.rag.controller;
 
 import org.hyland.contentlake.client.HxprService;
 import org.hyland.contentlake.model.HxprTermsAggregationResult;
+import org.hyland.contentlake.rag.health.EmbeddingProbe;
 import org.hyland.contentlake.rag.health.HxprHealthIndicator;
 import org.hyland.contentlake.rag.health.ModelRunnerHealthIndicator;
 import org.hyland.contentlake.rag.model.StatusResponse;
@@ -32,6 +33,8 @@ class StatusControllerTest {
     private HxprHealthIndicator hxprHealthIndicator;
     @Mock
     private ModelRunnerHealthIndicator modelRunnerHealthIndicator;
+    @Mock
+    private EmbeddingProbe embeddingProbe;
 
     @InjectMocks
     private StatusController controller;
@@ -41,6 +44,8 @@ class StatusControllerTest {
         when(hxprHealthIndicator.health()).thenReturn(Health.up().build());
         when(modelRunnerHealthIndicator.health())
                 .thenReturn(Health.up().withDetail("url", "http://mr:12434/v1/models").build());
+        when(embeddingProbe.probe()).thenReturn(
+                new EmbeddingProbe.Result("UP", "ai/mxbai-embed-large", "http://mr:12434/v1/embeddings", null));
 
         HxprTermsAggregationResult agg = new HxprTermsAggregationResult();
         agg.setAggregationsBuckets(List.of(
@@ -57,7 +62,39 @@ class StatusControllerTest {
                 .containsEntry("alfresco:repo-1", 7L)
                 .containsEntry("nuxeo:prod", 3L);
         assertThat(response.getEmbeddingModel().getStatus()).isEqualTo("UP");
-        assertThat(response.getEmbeddingModel().getUrl()).isEqualTo("http://mr:12434/v1/models");
+        assertThat(response.getEmbeddingModel().getUrl()).isEqualTo("http://mr:12434/v1/embeddings");
+        assertThat(response.getEmbeddingModel().getModel()).isEqualTo("ai/mxbai-embed-large");
+        assertThat(response.getEmbeddingModel().getError()).isNull();
+    }
+
+    /** Docker Model Runner lists its models, but its backend cannot run any of them. */
+    @Test
+    void status_reportsEmbeddingModelDown_whenModelsListButEmbeddingFails() {
+        when(hxprHealthIndicator.health()).thenReturn(Health.down().build());
+        when(modelRunnerHealthIndicator.health())
+                .thenReturn(Health.up().withDetail("url", "http://mr:12434/v1/models").build());
+        when(embeddingProbe.probe()).thenReturn(
+                new EmbeddingProbe.Result("DOWN", "ai/mxbai-embed-large", "http://mr:12434/v1/embeddings", "HTTP 500"));
+
+        StatusResponse.ModelRunnerStatus model = controller.status().getEmbeddingModel();
+
+        assertThat(model.getStatus()).isEqualTo("DOWN");
+        assertThat(model.getError()).isEqualTo("HTTP 500");
+        assertThat(model.getModel()).isEqualTo("ai/mxbai-embed-large");
+    }
+
+    @Test
+    void status_skipsEmbeddingProbe_whenModelRunnerDoesNotAnswer() {
+        when(hxprHealthIndicator.health()).thenReturn(Health.down().build());
+        when(modelRunnerHealthIndicator.health())
+                .thenReturn(Health.down().withDetail("url", "http://mr:12434/v1/models").build());
+
+        StatusResponse.ModelRunnerStatus model = controller.status().getEmbeddingModel();
+
+        assertThat(model.getStatus()).isEqualTo("DOWN");
+        assertThat(model.getUrl()).isEqualTo("http://mr:12434/v1/models");
+        assertThat(model.getError()).isNotBlank();
+        verify(embeddingProbe, never()).probe();
     }
 
     @Test

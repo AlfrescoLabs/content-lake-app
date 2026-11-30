@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.hyland.contentlake.client.HxprService;
 import org.hyland.contentlake.model.HxprTermsAggregationResult;
+import org.hyland.contentlake.rag.health.EmbeddingProbe;
 import org.hyland.contentlake.rag.health.HxprHealthIndicator;
 import org.hyland.contentlake.rag.health.ModelRunnerHealthIndicator;
 import org.hyland.contentlake.rag.model.StatusResponse;
@@ -19,9 +20,11 @@ import java.util.Map;
 /**
  * Operational visibility endpoint: {@code GET /api/status}.
  *
- * <p>Aggregates hxpr connectivity, per-source indexed document counts, and model-runner reachability
- * into one snapshot. Reuses the actuator {@link HxprHealthIndicator} / {@link ModelRunnerHealthIndicator}
- * for the connectivity probes so the status view and {@code /actuator/health} cannot disagree.</p>
+ * <p>Aggregates hxpr connectivity, per-source indexed document counts, and the embedding model into
+ * one snapshot. hxpr reuses the actuator {@link HxprHealthIndicator}. The embedding model is
+ * {@code UP} only when the model runner answers ({@link ModelRunnerHealthIndicator}) and one
+ * embedding works ({@link EmbeddingProbe}): a model runner can list its models while no model can
+ * run. So this view can report the model {@code DOWN} while {@code /actuator/health} is {@code UP}.</p>
  *
  * <p>Authenticated like every other {@code /api/**} route (per-source counts are information
  * disclosure); the security chain's {@code anyRequest().authenticated()} covers it.</p>
@@ -39,11 +42,12 @@ public class StatusController {
     private final HxprService hxprService;
     private final HxprHealthIndicator hxprHealthIndicator;
     private final ModelRunnerHealthIndicator modelRunnerHealthIndicator;
+    private final EmbeddingProbe embeddingProbe;
 
     @GetMapping
     public StatusResponse status() {
         Status hxprStatus = hxprHealthIndicator.health().getStatus();
-        Health modelHealth = modelRunnerHealthIndicator.health();
+        StatusResponse.ModelRunnerStatus embeddingModel = embeddingModelStatus();
 
         Map<String, Long> sourceCounts = new LinkedHashMap<>();
         long total = 0;
@@ -69,10 +73,25 @@ public class StatusController {
                 .hxprStatus(hxprStatus.getCode())
                 .totalDocuments(total)
                 .sourceCounts(sourceCounts)
-                .embeddingModel(StatusResponse.ModelRunnerStatus.builder()
-                        .status(modelHealth.getStatus().getCode())
-                        .url((String) modelHealth.getDetails().get("url"))
-                        .build())
+                .embeddingModel(embeddingModel)
+                .build();
+    }
+
+    private StatusResponse.ModelRunnerStatus embeddingModelStatus() {
+        Health modelHealth = modelRunnerHealthIndicator.health();
+        if (!Status.UP.equals(modelHealth.getStatus())) {
+            return StatusResponse.ModelRunnerStatus.builder()
+                    .status(modelHealth.getStatus().getCode())
+                    .url((String) modelHealth.getDetails().get("url"))
+                    .error("the model runner does not answer")
+                    .build();
+        }
+        EmbeddingProbe.Result probe = embeddingProbe.probe();
+        return StatusResponse.ModelRunnerStatus.builder()
+                .status(probe.status())
+                .url(probe.url())
+                .model(probe.model())
+                .error(probe.error())
                 .build();
     }
 }

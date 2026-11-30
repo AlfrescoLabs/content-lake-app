@@ -25,16 +25,20 @@ public class StatusResponse {
     /** Indexed document count keyed by {@code cin_sourceId} ({@code "<type>:<id>"}). */
     private Map<String, Long> sourceCounts;
 
-    /** Reachability of the embedding/LLM model runner. */
+    /** The embedding model: the model runner answers and one embedding works. */
     private ModelRunnerStatus embeddingModel;
 
     @Data
     @Builder
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class ModelRunnerStatus {
-        /** {@code "UP"} when the model runner answered, otherwise {@code "DOWN"}. */
+        /** {@code "UP"} when one embedding worked, otherwise {@code "DOWN"}. */
         private String status;
         /** The probed URL. */
         private String url;
+        /** The embedding model, when the model runner answered. */
+        private String model;
+        /** Why the status is {@code "DOWN"}, for example the HTTP status and body of the model runner. */
+        private String error;
     }
 }
