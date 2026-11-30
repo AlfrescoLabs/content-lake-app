@@ -194,7 +194,8 @@ public class LiveEventProcessor {
         }
         if (deduplicator.shouldSkip(event, nodeId)) {
             metrics.recordDeduplicated();
-            log.debug("Skipping duplicate folder scope change event {} for folder {}", event.getId(), nodeId);
+            log.info("Skipping folder scope change event {} for folder {}: it repeats an event of the last {}",
+                    event.getId(), nodeId, deduplicator.window());
             return;
         }
 
