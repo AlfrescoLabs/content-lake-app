@@ -3,6 +3,7 @@ package org.hyland.contentlake.rag.controller;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.hyland.contentlake.client.HxprService;
+import org.hyland.contentlake.model.ContentLakeIngestProperties;
 import org.hyland.contentlake.model.HxprTermsAggregationResult;
 import org.hyland.contentlake.rag.health.EmbeddingProbe;
 import org.hyland.contentlake.rag.health.HxprHealthIndicator;
@@ -37,6 +38,10 @@ public class StatusController {
 
     /** Aggregation field: per-repository counts keyed by {@code "<type>:<id>"}. */
     private static final String SOURCE_ID_FIELD = "cin_sourceId";
+    /** Aggregation field: the outcome of the last sync of each document, written by the ingesters. */
+    private static final String SYNC_STATUS_FIELD =
+            "cin_ingestProperties." + ContentLakeIngestProperties.CONTENT_LAKE_SYNC_STATUS;
+    private static final String FAILED = "FAILED";
     private static final int MAX_SOURCE_BUCKETS = 100;
 
     private final HxprService hxprService;
@@ -51,6 +56,7 @@ public class StatusController {
 
         Map<String, Long> sourceCounts = new LinkedHashMap<>();
         long total = 0;
+        long failed = 0;
         if (Status.UP.equals(hxprStatus)) {
             try {
                 HxprTermsAggregationResult agg =
@@ -67,14 +73,36 @@ public class StatusController {
             } catch (Exception e) {
                 log.warn("Failed to aggregate per-source document counts: {}", e.getMessage());
             }
+            failed = failedDocuments();
         }
 
         return StatusResponse.builder()
                 .hxprStatus(hxprStatus.getCode())
                 .totalDocuments(total)
+                .failedDocuments(failed)
                 .sourceCounts(sourceCounts)
                 .embeddingModel(embeddingModel)
                 .build();
+    }
+
+    /**
+     * Documents whose last sync FAILED. They are in {@code totalDocuments} too: their metadata is in
+     * hxpr, but their text and embeddings are not, so search cannot find them.
+     */
+    private long failedDocuments() {
+        try {
+            HxprTermsAggregationResult agg = hxprService.termsAggregation(null, SYNC_STATUS_FIELD, null, MAX_SOURCE_BUCKETS);
+            if (agg == null || agg.getAggregationsBuckets() == null) {
+                return 0;
+            }
+            return agg.getAggregationsBuckets().stream()
+                    .filter(bucket -> FAILED.equals(bucket.getKey()))
+                    .mapToLong(HxprTermsAggregationResult.Bucket::getDocCount)
+                    .sum();
+        } catch (Exception e) {
+            log.warn("Failed to count failed documents: {}", e.getMessage());
+            return 0;
+        }
     }
 
     private StatusResponse.ModelRunnerStatus embeddingModelStatus() {

@@ -22,6 +22,12 @@ public class StatusResponse {
     /** Total indexed documents across all sources (sum of per-source counts). */
     private long totalDocuments;
 
+    /**
+     * Documents whose last sync FAILED, across all sources. They are part of {@link #totalDocuments}:
+     * their metadata is in hxpr, but not their text and embeddings, so search cannot find them.
+     */
+    private long failedDocuments;
+
     /** Indexed document count keyed by {@code cin_sourceId} ({@code "<type>:<id>"}). */
     private Map<String, Long> sourceCounts;
 

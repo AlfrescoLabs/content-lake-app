@@ -53,11 +53,16 @@ class StatusControllerTest {
                 bucket("nuxeo:prod", 3)));
         when(hxprService.termsAggregation(isNull(), eq("cin_sourceId"), isNull(), anyInt()))
                 .thenReturn(agg);
+        HxprTermsAggregationResult statuses = new HxprTermsAggregationResult();
+        statuses.setAggregationsBuckets(List.of(bucket("INDEXED", 8), bucket("FAILED", 2)));
+        when(hxprService.termsAggregation(isNull(), eq("cin_ingestProperties.contentLake_syncStatus"), isNull(), anyInt()))
+                .thenReturn(statuses);
 
         StatusResponse response = controller.status();
 
         assertThat(response.getHxprStatus()).isEqualTo("UP");
         assertThat(response.getTotalDocuments()).isEqualTo(10);
+        assertThat(response.getFailedDocuments()).isEqualTo(2);
         assertThat(response.getSourceCounts())
                 .containsEntry("alfresco:repo-1", 7L)
                 .containsEntry("nuxeo:prod", 3L);
@@ -108,6 +113,40 @@ class StatusControllerTest {
         assertThat(response.getTotalDocuments()).isZero();
         assertThat(response.getSourceCounts()).isEmpty();
         verify(hxprService, never()).termsAggregation(any(), any(), any(), anyInt());
+    }
+
+    @Test
+    void status_reportsZeroFailed_whenNoDocumentFailed() {
+        upWithSources();
+        HxprTermsAggregationResult statuses = new HxprTermsAggregationResult();
+        statuses.setAggregationsBuckets(List.of(bucket("INDEXED", 5), bucket("SKIPPED", 1)));
+        when(hxprService.termsAggregation(isNull(), eq("cin_ingestProperties.contentLake_syncStatus"), isNull(), anyInt()))
+                .thenReturn(statuses);
+
+        StatusResponse response = controller.status();
+
+        assertThat(response.getFailedDocuments()).isZero();
+        assertThat(response.getTotalDocuments()).isEqualTo(6);
+    }
+
+    @Test
+    void status_keepsTheSourceCounts_whenTheFailedCountFails() {
+        upWithSources();
+        when(hxprService.termsAggregation(isNull(), eq("cin_ingestProperties.contentLake_syncStatus"), isNull(), anyInt()))
+                .thenThrow(new IllegalStateException("aggregation failed"));
+
+        StatusResponse response = controller.status();
+
+        assertThat(response.getFailedDocuments()).isZero();
+        assertThat(response.getTotalDocuments()).isEqualTo(6);
+    }
+
+    private void upWithSources() {
+        when(hxprHealthIndicator.health()).thenReturn(Health.up().build());
+        when(modelRunnerHealthIndicator.health()).thenReturn(Health.down().build());
+        HxprTermsAggregationResult agg = new HxprTermsAggregationResult();
+        agg.setAggregationsBuckets(List.of(bucket("alfresco:repo-1", 6)));
+        when(hxprService.termsAggregation(isNull(), eq("cin_sourceId"), isNull(), anyInt())).thenReturn(agg);
     }
 
     private static HxprTermsAggregationResult.Bucket bucket(String key, long count) {
